@@ -1,4 +1,4 @@
-Notes about WinAPI cpp apps: -                      [251227]
+Notes about WinAPI cpp apps: -                      [261129]
 
 In Windows OS with MSYS2 / MinGW  installed, allows me to develop in a
 familiar Linux environment, where I use the msys2 terminals with vim and
@@ -8,11 +8,27 @@ most basic toolchain installed at present.
 $ pacman -Qe
 base 2022.06-1
 base-devel 2024.11-1
-filesystem 2025.05.08-2
+filesystem 2026.10.18-3
 git 2.52.0-2
+mingw-w64-clang-x86_64-clang 23.1.5-1
+mingw-w64-clang-x86_64-freetype 2.15.0-1
+mingw-w64-ucrt-x86_64-fontconfig 2.18.4-1
+mingw-w64-ucrt-x86_64-freetype 2.15.0-1
 mingw-w64-ucrt-x86_64-gcc 15.2.0-8
-msys2-runtime 3.6.5-1
+msys2-runtime 3.6.12-1
 vim 9.1.1914-1
+
+                     * * * * * # # # # || # # # # * * * * * 
+
+To install gnu-free fonts: -
+cd /ucrt64/share/fonts/
+mkdir -p gnu-free
+cd gnu-free
+curl -O https://ftp.gnu.org/gnu/freefont/freefont-otf-20120503.tar.gz
+tar xzf freefont-otf-20120503.tar.gz
+mv freefont-20120503/* .
+rmdir freefont-20120503
+rm freefont-otf-20120503.tar.gz
 
                      * * * * * # # # # || # # # # * * * * * 
 
