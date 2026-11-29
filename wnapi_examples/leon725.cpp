@@ -17,8 +17,6 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <thread>
-#include <vector>
-#include <atomic>
 using namespace std;
 
 HWND hwnd;
@@ -293,7 +291,7 @@ int init() {
   waw = workArea.right - workArea.left;
   wah = workArea.bottom - workArea.top;
   //printf("Working area (virtual)  width %d   height %d\n", waw, wah);
-  fflush(stdout);
+  //fflush(stdout);
   DEVMODE dm = { 0 };
   dm.dmSize = sizeof(dm);
   for (int i = 0; EnumDisplaySettings(NULL, i, &dm); ++i) {
@@ -312,6 +310,9 @@ int init() {
   //printf("Setting up shared memory\n"); fflush(stdout);
   hMapFile = CreateFileMapping( INVALID_HANDLE_VALUE, NULL,
           PAGE_READWRITE, 0, Hw * Hh * 4, L"leon01-shm");
+  if (!hMapFile) {
+    printf("Shared memory mapping failed\n"); fflush(stdout); return 1;
+  }
   p = (unsigned*)MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS,
           0, 0, Hw * Hh * 4);
                 //Section: Prep font
@@ -324,7 +325,7 @@ int init() {
     printf("font not loaded\n"); fflush(stdout); return 1;
   }
   //printf("number of glyphs in this font = %d\n", face->num_glyphs);
-  fflush(stdout);
+  //fflush(stdout);
   txtH = 28;
   FT_Set_Pixel_Sizes(face, 0, txtH);
                 //Section: make table
@@ -344,9 +345,19 @@ int init() {
   return 0;
 }
 
+void clean_up() {
+  if (mhdc) DeleteDC(mhdc);
+  if (face) FT_Done_Face(face);
+  if (lbrry) FT_Done_FreeType(lbrry);
+  if (hMapFile) {
+    UnmapViewOfFile(hMapFile);
+    CloseHandle(hMapFile);
+  }
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
         int nShowCmd) {
-  if (init()) return 1;
+  if (init()) { clean_up(); return 1; }
   WNDCLASS wc = {};
   wc.lpfnWndProc = WindowProc;
   wc.hInstance = hInstance;
@@ -363,6 +374,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
     TranslateMessage(&msg);
     DispatchMessage(&msg);
   }
+  clean_up();
   return 0;
 } 
- 
+
