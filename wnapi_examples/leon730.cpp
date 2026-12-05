@@ -1,13 +1,21 @@
 /*   leon730.cpp | Key/Mouse down driven animation.            [260108]
           [AWSD] to move rectangle.    Mouse to move text.
           Alt F4  or mouse click [X] to close
-     g++ leon730.cpp -o leon.exe -lgdi32 -mwindows -municode   */
+     g++ leon730.cpp -o leon.exe -lgdi32 -mwindows -municode
+
+     - - - - - -   prefix with the following for debug   - - - - - -
+     g++ -fanalyzer -g -O1 . . .
+
+     - - - - or - in a CLANG64 environment - - - - -
+     clang++ -fsanitize=address -fno-omit-frame-pointer -g -O1 . . . 
+   */
 
 #include <windows.h>
 #include <stdio.h>
-#include <math.h>
 #include <thread>
 #include <vector>
+#include <atomic>
+#include <mutex>
 using namespace std;
 
 HWND hwnd;
@@ -16,39 +24,41 @@ HANDLE hMapFile;
 BITMAPINFO bmi;
 HFONT hfont;
 HBRUSH bg, fg;
-RECT trct, rrct, hst_trct, hst_rrct;
+mutex mtx;
+RECT trc, rrc, hst_trc, hst_rrc;
 SIZE tsz, rsz = {180, 60};
 vector<RECT> rct;
 unsigned *p;         // pixel array for window
-bool commit, redraw = true;
 bool xit, keydwn, msdwn, tdrw, rdrw;
+atomic <bool> commit, redraw = true;
 bool ky[4]; // AWSD key flags
 int Hw, Hh, waw, wah, Ww, Wh, bufW, bufH;
 int tX = 50, tY = 50, rX = 200, rY = 200;
 short mx, my;
 
 void draw_animat() {
-  if (tdrw && (tX != hst_trct.left || tY != hst_trct.top )) {
-    FillRect(mhdc, &hst_trct, bg);
-    rct.push_back(hst_trct);
-    hst_trct = trct;
+  lock_guard<mutex> lock(mtx);
+  if (tdrw && (tX != hst_trc.left || tY != hst_trc.top )) {
+    FillRect(mhdc, &hst_trc, bg);
+    rct.push_back(hst_trc);
+    hst_trc = trc;
   }
-  if (rdrw && (rX != hst_rrct.left || rY != hst_rrct.top )) {
-    FillRect(mhdc, &hst_rrct, bg);
-    rct.push_back(hst_rrct);
-    hst_rrct = rrct;
+  if (rdrw && (rX != hst_rrc.left || rY != hst_rrc.top )) {
+    FillRect(mhdc, &hst_rrc, bg);
+    rct.push_back(hst_rrc);
+    hst_rrc = rrc;
   }
   if (rdrw) {
-    FillRect(mhdc, &hst_rrct, fg);
-    rct.push_back(rrct);
+    FillRect(mhdc, &hst_rrc, fg);
+    rct.push_back(rrc);
   } 
   if (tdrw) {
     TextOut(mhdc, tX, tY, L"Some Text", 9); 
-    rct.push_back(trct);
+    rct.push_back(trc);
   }
   commit = true;
-      for (int i = 0; i < rct.size(); i++) {
-              InvalidateRect(hwnd, &rct[i], FALSE); }
+  for (int i = 0; i < rct.size(); i++) {
+          InvalidateRect(hwnd, &rct[i], FALSE); }
 }
 
 void resizeDraw() {
@@ -69,17 +79,16 @@ void resizeDraw() {
   if (rY > bufH - rsz.cy) rY = bufH - rsz.cy;
   if (tX > bufW - tsz.cx) tX = bufW - tsz.cx;
   if (tY > bufH - tsz.cy) tY = bufH - tsz.cy;
-  trct.left = tX; trct.top = tY; //text rectangle
-  trct.right = tX + tsz.cx; trct.bottom = tY + tsz.cy;
-  hst_trct = trct;
-  rrct.left = rX; rrct.top = rY; //solid rectangle
-  rrct.right = rX + rsz.cx; rrct.bottom = rY + rsz.cy;
-  hst_rrct = rrct;
-  FillRect(mhdc, &rrct, fg);
-  TextOut(mhdc, tX, tY, L"Some Text", 9); 
-  rct.resize(1);
-  rct[0].left = 0; rct[0].top = 0;
-  rct[0].right = bufW; rct[0].bottom = bufH;
+  trc.left = tX; trc.top = tY; //text rectangle
+  trc.right = tX + tsz.cx; trc.bottom = tY + tsz.cy;
+  hst_trc = trc;
+  rrc.left = rX; rrc.top = rY; //solid rectangle
+  rrc.right = rX + rsz.cx; rrc.bottom = rY + rsz.cy;
+  hst_rrc = rrc;
+  FillRect(mhdc, &rrc, fg);
+  TextOut(mhdc, tX, tY, L"Some Text", 9);
+  lock_guard<mutex> lock(mtx);
+  rct.push_back({0, 0, bufW, bufH});
   commit = true;
   InvalidateRect(hwnd, NULL, FALSE); 
 }
@@ -95,8 +104,8 @@ void animate() {
         if (ky[3] && rY > 4) { rY -= 5; rdrw = true; }
         if  (rdrw) {
           redraw = false;
-          rrct.left = rX; rrct.top = rY; //solid rectangle
-          rrct.right = rX + rsz.cx; rrct.bottom = rY + rsz.cy;
+          rrc.left = rX; rrc.top = rY; //solid rectangle
+          rrc.right = rX + rsz.cx; rrc.bottom = rY + rsz.cy;
         }
       }
       if (msdwn) {
@@ -108,27 +117,27 @@ void animate() {
         if (x != tX || y != tY) {
           tdrw = true; redraw = false;
           tX = x; tY = y;
-          trct.left = tX; trct.top = tY; //text rectangle
-          trct.right = tX + tsz.cx; trct.bottom = tY + tsz.cy;
+          trc.left = tX; trc.top = tY; //text rectangle
+          trc.right = tX + tsz.cx; trc.bottom = tY + tsz.cy;
         }
       }
       if (rdrw && !tdrw) { //hit testing rectangles
-        if ((hst_rrct.left < trct.right && hst_rrct.right > trct.left
-                && hst_rrct.top < trct.bottom
-                && hst_rrct.bottom > trct.top)
-                || (rrct.left < trct.right && rrct.right > trct.left
-                && rrct.top < trct.bottom
-                && rrct.bottom > trct.top)) {
+        if ((hst_rrc.left < trc.right && hst_rrc.right > trc.left
+                && hst_rrc.top < trc.bottom
+                && hst_rrc.bottom > trc.top)
+                || (rrc.left < trc.right && rrc.right > trc.left
+                && rrc.top < trc.bottom
+                && rrc.bottom > trc.top)) {
           tdrw = true;
         }
       }
       if (!rdrw && tdrw) {
-        if ((hst_trct.left < rrct.right && hst_trct.right > rrct.left
-                && hst_trct.top < rrct.bottom
-                && hst_trct.bottom > rrct.top )
-                || (trct.left < rrct.right && trct.right > rrct.left
-                && trct.top < rrct.bottom
-                && trct.bottom > rrct.top )) {
+        if ((hst_trc.left < rrc.right && hst_trc.right > rrc.left
+                && hst_trc.top < rrc.bottom
+                && hst_trc.bottom > rrc.top )
+                || (trc.left < rrc.right && trc.right > rrc.left
+                && trc.top < rrc.bottom
+                && trc.bottom > rrc.top )) {
           rdrw = true;
         }
       }
@@ -186,6 +195,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       PAINTSTRUCT ps;
       if (!commit) break;
       hdc = BeginPaint(hwnd, &ps);
+      lock_guard<mutex> lock(mtx);
       for (int i = 0; i < rct.size(); i++) {
         BitBlt(hdc, rct[i].left, rct[i].top,
                 rct[i].right - rct[i].left, rct[i].bottom - rct[i].top,
@@ -210,7 +220,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
   return DefWindowProc(hwnd, uMsg, wParam, lParam);
 }
 
-void init() {
+int init() {
               //Section: Getting output spaces
   RECT workArea;
   SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0);
@@ -246,13 +256,25 @@ void init() {
   //printf("Setting up shared memory\n"); fflush(stdout);
   hMapFile = CreateFileMapping( INVALID_HANDLE_VALUE, NULL,
           PAGE_READWRITE, 0, Hw * Hh * 4, L"leon01-shm");
+  if (!hMapFile) {
+    printf("Shared memory mapping failed\n"); fflush(stdout); return 1;
+  }
   p = (unsigned*)MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS,
           0, 0, Hw * Hh * 4);
+  return 0;
+}
+
+void clean_up() {
+  if (mhdc) DeleteDC(mhdc);
+  if (hMapFile) {
+    UnmapViewOfFile(hMapFile);
+    CloseHandle(hMapFile);
+  }
 }
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
         int nShowCmd) {
-  init();
+  if (init()) { clean_up(); return 1; }
   WNDCLASS wc = {};
   wc.lpfnWndProc = WindowProc;
   wc.hInstance = hInstance;
@@ -270,7 +292,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
     TranslateMessage(&msg);
     DispatchMessage(&msg);
   }
+  clean_up();
   return 0;
-} 
-
-
+}
