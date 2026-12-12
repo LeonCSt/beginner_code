@@ -4,12 +4,19 @@
               from anywhere in this file.
             Execution resumes in   dialogReturn()  when popup closes.
     Get user's input for a simple On or Off 'setting'.
-      [Tab]  or  [Enter]  keyboard interact, or use mouse.  
+      [Tab]  or  [Enter] or [Space] keyboard interact, or use mouse.  
         [Esc]  or  [Q]  or  Alt F4  or mouse click [X] to close
 
     Needs  leon740.h  and  leon742.cpp  residing in working directory
 
   g++ leon741.cpp leon742.cpp -o leon.exe -lgdi32 -mwindows -municode
+
+     - - - - - -   prefix with the following for debug   - - - - - -
+     g++ -fanalyzer -g -O1 . . .
+
+     - - - - or - in a CLANG64 environment - - - - -
+     clang++ -fsanitize=address -fno-omit-frame-pointer -g -O1 . . . 
+
 */
 
 #include "leon740.h"
@@ -23,28 +30,30 @@ HCURSOR hand;
 bool setting;
 int txthght, bufW, bufH;
 int pX, pY;
-short mx, my;
             //End Section
 
 HDC mhdc;
 HANDLE hMapFile;
 BITMAPINFO bmi;
 HBRUSH bg, hl, fg;
-RECT brct, rct;
+RECT brc, rct;
 unsigned *p;         // pixel array for window
-bool commit, redraw = true, btnfocus;
-bool mini, popup;
+atomic <bool> commit, redraw = true, btnfocus;
+atomic <bool> mini, popup;
+mutex mtx;
 int Hw, Hh, waw, wah, Ww, Wh;
 int tp;
+short mx, my;
 wchar_t prompt[] = L"Click to open pop-up dialog";
 
 void refresh_button() {
   redraw = false;
-  if (btnfocus) FillRect(mhdc, &brct, hl);
-  else FillRect(mhdc, &brct, bg);
+  lock_guard<mutex> lock(mtx);
+  if (btnfocus) FillRect(mhdc, &brc, hl);
+  else FillRect(mhdc, &brc, bg);
   TextOut(mhdc, tp, tp, prompt, wcslen(prompt)); 
-  FrameRect(mhdc, &brct, fg);
-  rct = brct;
+  FrameRect(mhdc, &brc, fg);
+  rct = brc;
   commit = true;
   InvalidateRect(hwnd, &rct, FALSE);
 }
@@ -52,7 +61,7 @@ void refresh_button() {
 void dialogReturn() {
   popup = false;
   refresh_button();
-  printf("Dialog returned\n"); printf("'SETTING'  is  now  ");
+  printf("'SETTING'  is  now  ");
   if (setting) printf("TRUE\n"); else printf("FALSE\n");
   fflush(stdout);
   SetFocus(hwnd); 
@@ -73,7 +82,8 @@ void resizeDraw() {
   SelectObject(mhdc, hBitmap);
               //Section: GDI drawing
   TextOut(mhdc, tp, tp, prompt, wcslen(prompt)); 
-  FrameRect(mhdc, &brct, fg);
+  lock_guard<mutex> lock(mtx);
+  FrameRect(mhdc, &brc, fg);
   rct.left = 0; rct.top = 0;
   rct.right = bufW; rct.bottom = bufH;
   mini = false; commit = true;
@@ -106,13 +116,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       if (wParam == 27 || wParam == 81) PostQuitMessage(0); //Esc or [Q]
       return 0;
     case WM_KEYUP:
-      if (popup) return 0;
+      if (popup || !redraw) break;
       if (wParam == 9) { // Tab
         btnfocus = !btnfocus;
         if (redraw) { thread t2(refresh_button); t2.detach(); }
       }
-      else if (wParam == 13 && btnfocus) { // Enter
+      else if ((wParam == 13 || wParam == 32) && btnfocus) { // Enter
         btnfocus = false;
+	pX = mx - txthght * 7; pY = my + txthght * 0.3;
         thread t3(wnDialog); t3.detach();
         popup = true;
       }
@@ -121,8 +132,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       if (popup) PostMessage(dhwnd, WM_CLOSE, 0, 0); 
       return 0;
     case WM_LBUTTONUP:
-      if (btnfocus) {
+      if (redraw && btnfocus) {
         btnfocus = false;
+	pX = mx - txthght * 7; pY = my + txthght * 0.3;
         thread t3(wnDialog); t3.detach();
         popup = true;
       }
@@ -131,14 +143,15 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       if (popup) break;
       mx = (short)LOWORD(lParam); my = (short)HIWORD(lParam);
       bool pflag = false;
+      lock_guard<mutex> lock(mtx);
       if (btnfocus) {
-        if (mx < brct.left || mx >= brct.right ||
-                my < brct.top || my >= brct.bottom) {
-           btnfocus = false; pflag = true;
+        if (mx < brc.left || mx >= brc.right ||
+                my < brc.top || my >= brc.bottom) {
+          btnfocus = false; pflag = true;
         }
       }
-      else if (mx >= brct.left && mx < brct.right &&
-              my >= brct.top && my < brct.bottom) {
+      else if (mx >= brc.left && mx < brc.right &&
+              my >= brc.top && my < brc.bottom) {
         btnfocus = true; pflag = true;
       }
       if (pflag && redraw) { thread t2(refresh_button); t2.detach(); }
@@ -157,11 +170,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       HDC hdc;
       PAINTSTRUCT ps;
       hdc = BeginPaint(hwnd, &ps);
+      lock_guard<mutex> lock(mtx);
       BitBlt(hdc, rct.left, rct.top, rct.right - rct.left,
               rct.bottom - rct.top, mhdc, rct.left, rct.top, SRCCOPY);
       EndPaint(hwnd, &ps);
       redraw = true;
-      if (popup) { SetFocus(dhwnd); dDraw(); } 
+      if (popup) { SetFocus(dhwnd); dDraw(); }
       return 0; }
     case WM_SETCURSOR:
       if (!btnfocus) break;
@@ -179,7 +193,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
   return DefWindowProc(hwnd, uMsg, wParam, lParam);
 }
 
-void init() {
+int init() {
   hand = LoadCursor(NULL, IDC_HAND);
                 //Section: Getting output spaces
   RECT workArea;
@@ -212,8 +226,8 @@ void init() {
   SIZE sz;
   GetTextExtentPoint32(mhdc, prompt, wcslen(prompt), &sz);
   tp = 2.5 * txthght;
-  brct.left = 2 * txthght; brct.top = 2 * txthght;
-  brct.right = 3 * txthght + sz.cx; brct.bottom = 4 * txthght;
+  brc.left = 2 * txthght; brc.top = 2 * txthght;
+  brc.right = 3 * txthght + sz.cx; brc.bottom = 4 * txthght;
   bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bmi.bmiHeader.biPlanes = 1;
   bmi.bmiHeader.biBitCount = 32;
@@ -221,16 +235,30 @@ void init() {
                 //Section: Prep memory
   hMapFile = CreateFileMapping( INVALID_HANDLE_VALUE, NULL,
           PAGE_READWRITE, 0, Hw * Hh * 4, L"leon01-shm");
+  if (!hMapFile) {
+    printf("Shared memory mapping failed\n"); fflush(stdout); return 1;
+  }
   p = (unsigned*)MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS,
           0, 0, Hw * Hh * 4);
+  return 0;
+}
+
+void clean_up() {
+  if (mhdc) DeleteDC(mhdc);
+  if (hMapFile) {
+    UnmapViewOfFile(hMapFile);
+    CloseHandle(hMapFile);
+  }
 }
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
         int nShowCmd) {
   sharedInstance = hInstance;
-  init();
+  if (init()) { clean_up(); return 1; }
   if (waw / txthght < 36 || txthght < 10) {
-          printf("txthght out of limit\n"); fflush(stdout); return 1; }
+    printf("txthght out of limit\n"); fflush(stdout);
+    clean_up(); return 1;
+  }
   WNDCLASS wc = {};
   wc.lpfnWndProc = WindowProc;
   wc.hInstance = hInstance;
@@ -241,13 +269,14 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
           L"Test GUI - Title Bar Text", WS_OVERLAPPEDWINDOW,
           txthght * 10, txthght * 7, txthght * 24, txthght * 13,
           NULL, NULL, hInstance, NULL);
-  if (hwnd == NULL) return 0;
+  if (hwnd == NULL) { clean_up(); return 1; }
   ShowWindow(hwnd, nShowCmd);
   MSG msg = {};
   while (GetMessage(&msg, NULL, 0, 0)) {
     TranslateMessage(&msg);
     DispatchMessage(&msg);
   }
-  if (popup) cleanup();
+  if (popup) clean_d();
+  clean_up();
   return 0;
 } 

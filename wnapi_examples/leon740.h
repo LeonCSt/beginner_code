@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <math.h>
 #include <thread>
+#include <atomic> 
+#include <mutex>
 
 extern HWND hwnd, dhwnd;
 extern HINSTANCE sharedInstance;
@@ -16,14 +18,13 @@ extern HCURSOR hand;
 extern bool setting;
 extern int txthght, bufW, bufH;
 extern int pX, pY;
-extern short mx, my;
 
 
 void wnDialog();
 
 void dDraw();
 
-void cleanup();
+void clean_d();
 
 void dialogReturn();
 
