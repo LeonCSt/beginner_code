@@ -1,21 +1,28 @@
 /*   leon750.cpp | Using the windows clipboard.            [260116]
       [Ctrl] [C]  to cut      [Ctrl] [V]  to paste
       hold[Ctrl] [C]then[V]  to copy
-        Textbox starts out empty so you have to copy
-        from somewhere else then paste in to get started.
-        Example -- copy --> "Utf16 encoding L♡VE, j☺y, Pe☮ce."
-        (In gvim it is [Shift] ['][=]  then  [Y] to copy to clipboard.)
+        (Textbox starts out empty so you have to copy
+        from somewhere else then paste in to get started.)
       Use mouse to highlight or place caret in text.
         (Not implemented: Keyboard keys to highlight or move caret.)
-         [Q] or [ESC] or  Alt F4  or mouse click [X] to close
+      [Q] or [ESC] or  Alt F4  or mouse click [X] to close
 
-     g++ leon750.cpp -o leon.exe -lgdi32 -mwindows -municode   */
+     g++ leon750.cpp -o leon.exe -lgdi32 -mwindows -municode
+
+     - - - - - -   prefix with the following for debug   - - - - - -
+     g++ -fanalyzer -g -O1 . . .
+
+     - - - - or - in a CLANG64 environment - - - - -
+     clang++ -fsanitize=address -fno-omit-frame-pointer -g -O1 . . . 
+  */
 
 #include <windows.h>
 #include <stdio.h>
 #include <math.h>
 #include <thread>
 #include <vector>
+#include <atomic>
+#include <mutex>
 using namespace std;
 
 HWND hwnd;
@@ -26,20 +33,21 @@ HCURSOR Ibeam;
 HFONT hfont;
 HBRUSH fg, hl, tb;
 RECT rct;
+mutex mtx;
 unsigned *p; // pixel array for window
 vector<wchar_t> doc = {0};
 vector<unsigned> ls = {0}; // ls[]  each lines start pos within doc[]
 vector<unsigned short> ll = {0}; //  ll[]   pixel length of each line
-bool commit, redraw = true;
-int Hw, Hh, waw, wah, Ww, Wh, bufW, bufH;
-int txthght;
-short mx, my;
+int monW, monH, waw, wah, Ww, Wh, bufW, bufH;
+int txtH;
+short mX, mY;
 int doclength, caret, clp_size, nlines, enddoc;
-int txtX, txtY, txtW, txtH, leftM, tabW, lineH, ln_o;
+int tbX, tbY, tbW, tbH, leftM, tabW, lineH, ln_o;
 int caretx, carety, histcaret, histcaretx, histcarety;
 bool txtbxfocus, txtbxactive, highlight, cursorcaret;
-bool blinkeractive, mousedown, blinker;
+bool mousedown, blinker;
 bool mini, lftctl, refresh, resumeblinker;
+atomic <bool> commit, redraw = true, blinkeractive;
 
 void text_run(int X, int Y, int pos, int end) {
   SIZE sz;
@@ -65,13 +73,13 @@ void text_run(int X, int Y, int pos, int end) {
 
 void draw_textbox() {
   redraw = false;
-  RECT trct;
+  RECT trc;
   int i, j, k, t;
-  trct = {txtX, txtY, txtX + txtW, txtY + txtH};
-  if (txtbxfocus || txtbxactive) FillRect(mhdc, &trct, hl);
-  else FillRect(mhdc, &trct, tb);
+  trc = {tbX, tbY, tbX + tbW, tbY + tbH};
+  if (txtbxfocus || txtbxactive) FillRect(mhdc, &trc, hl);
+  else FillRect(mhdc, &trc, tb);
   if (doclength > 0) {
-    j = ln_o + txtY; t = txtY;
+    j = ln_o + tbY; t = tbY;
     for (i = 0; i < nlines; i++) {
       if (i == 12) break;
       if (!highlight || ls[i + 1] <= histcaret || ls[i] >= caret) {
@@ -82,8 +90,8 @@ void draw_textbox() {
         text_run(leftM, j, ls[i], ls[i] + k);
       }
       else if (histcaret <= ls[i] && caret >= ls[i + 1]) {
-        trct = {leftM, t, leftM + ll[i], t + lineH};
-        FillRect(mhdc, &trct, fg);
+        trc = {leftM, t, leftM + ll[i], t + lineH};
+        FillRect(mhdc, &trc, fg);
         k = ls[i + 1] - ls[i];
         if (doc[ls[i + 1] - 1] == 10) k--;
         if (doc[ls[i + 1] - 2] == 13) k--;
@@ -91,8 +99,8 @@ void draw_textbox() {
         text_run(leftM, j, ls[i], ls[i] + k);
       }
       else if (histcaret <= ls[i] && caret < ls[i + 1]) {
-        trct = {leftM, t, caretx, t + lineH};
-        FillRect(mhdc, &trct, fg);
+        trc = {leftM, t, caretx, t + lineH};
+        FillRect(mhdc, &trc, fg);
         k = caret - ls[i];
         SetTextColor(mhdc, RGB(16, 16, 49)); 
         text_run(leftM, j, ls[i], ls[i] + k);
@@ -106,8 +114,8 @@ void draw_textbox() {
         k = histcaret - ls[i];
         SetTextColor(mhdc, RGB(170, 170, 102));
         text_run(leftM, j, ls[i], ls[i] + k);
-        trct = {histcaretx, t, leftM + ll[i], t + lineH};
-        FillRect(mhdc, &trct, fg);
+        trc = {histcaretx, t, leftM + ll[i], t + lineH};
+        FillRect(mhdc, &trc, fg);
         k = ls[i + 1] - histcaret;
         if (doc[ls[i + 1] - 1] == 10) k--;
         if (doc[ls[i + 1] - 2] == 13) k--;
@@ -122,8 +130,8 @@ void draw_textbox() {
         if (doc[ls[i + 1] - 1] == 10) k--;
         if (doc[ls[i + 1] - 2] == 13) k--;
         text_run(caretx, j, caret, caret + k);
-        trct = {histcaretx, t, caretx, t + lineH};
-        FillRect(mhdc, &trct, fg);
+        trc = {histcaretx, t, caretx, t + lineH};
+        FillRect(mhdc, &trc, fg);
         k = caret - histcaret;
         SetTextColor(mhdc, RGB(16, 16, 49)); 
         text_run(histcaretx, j, histcaret, histcaret + k);
@@ -132,7 +140,8 @@ void draw_textbox() {
     }
   } 
   if (refresh) {
-    rct = {txtX, txtY, txtX + txtW, txtY + txtH};
+    lock_guard<mutex> lock(mtx);
+    rct = {tbX, tbY, tbX + tbW, tbY + tbH};
     commit = true;
     InvalidateRect(hwnd, &rct, FALSE); 
   }
@@ -145,26 +154,26 @@ void castlines() {
     nlines = 0;
   }
   ABC abc;
-  int pos = 0, tally = 0, space, spcpos, histpos = 0, advance;
+  int pos = 0, tally = 0, spc = 0, spPos, histpos = 0, advance;
   ls[0] = doclength;
   while (pos < doclength) {
     if (pos == caret) {
       caretx = tally + leftM;
-      carety = nlines * lineH + txtY;
+      carety = nlines * lineH + tbY;
     }
     if (doc[pos] == 10) {
       ls.insert(ls.begin() + nlines, histpos);
       ll.insert(ll.begin() + nlines, tally);
       histpos = pos + 1;
-      tally = 0; space = 0;
+      tally = 0; spc = 0;
       nlines ++;
       pos ++;
       continue;
     }
     if (doc[pos]== 9) {
       tally += tabW - tally % tabW;
-      space = tally;
-      spcpos = pos;
+      spc = tally;
+      spPos = pos;
     }
     else if (doc[pos] < 32 || (doc[pos] > 127 && doc[pos] < 161)) {
       pos ++; continue;
@@ -175,28 +184,28 @@ void castlines() {
       else advance = 0;
       tally += advance;
       if (doc[pos] == 32) {
-        space = tally;
-        spcpos = pos;
+        spc = tally;
+        spPos = pos;
       }
     }
-    if (tally > 23.4 * txthght) {
+    if (tally > 23.4 * txtH) {
       ls.insert(ls.begin() + nlines, histpos);
-      if (space == 0) {
+      if (spc == 0) {
         ll.insert(ll.begin() + nlines, tally);
         histpos = pos + 1;
       }
       else {
-        ll.insert(ll.begin() + nlines, space);
-        histpos = spcpos + 1;
-        pos = spcpos;
+        ll.insert(ll.begin() + nlines, spc);
+        histpos = spPos + 1;
+        pos = spPos;
       }
-      tally = 0; space = 0;
+      tally = 0; spc = 0;
       nlines ++;
     }
     else if (pos == doclength - 1) {
       if (caret == doclength) {
         caretx = tally + leftM;
-        carety = nlines * lineH + txtY;
+        carety = nlines * lineH + tbY;
       }
       ls.insert(ls.begin() + nlines, histpos);
       ll.insert(ll.begin() + nlines, tally);
@@ -204,32 +213,32 @@ void castlines() {
     }
     pos++;
   } 
-  if (nlines > 12) enddoc = txtY + 12 * lineH;
-  else enddoc = txtY + nlines * lineH;
-  if (carety > txtY + 11 * lineH) {
+  if (nlines > 12) enddoc = tbY + 12 * lineH;
+  else enddoc = tbY + nlines * lineH;
+  if (carety > tbY + 11 * lineH) {
     caret = 0;
-    carety = txtY;
+    carety = tbY;
     caretx = leftM;
   } 
-  if (redraw) {refresh = true; draw_textbox(); }
+  refresh = true; draw_textbox();
 } 
 
 void findcrsrpos() {
   ABC abc;
   int pos, tally = leftM, advance;
-  if (my > txtY + nlines * lineH) {
+  if (mY > tbY + nlines * lineH) {
     caret = doclength;
     caretx = ll[nlines - 1] + leftM;
-    carety = (nlines - 1) * lineH + txtY;
+    carety = (nlines - 1) * lineH + tbY;
   }
   else {
-    int j = (my - txtY) / lineH;
-    carety = j * lineH + txtY;
-    if (mx - leftM > ll[j]) {
+    int j = (mY - tbY) / lineH;
+    carety = j * lineH + tbY;
+    if (mX - leftM > ll[j]) {
       caret = ls[j + 1];
       caretx = ll[j] + leftM;
     }
-    else if (mx < leftM) {
+    else if (mX < leftM) {
       caret = ls[j];
       caretx = leftM;
     }
@@ -247,7 +256,7 @@ void findcrsrpos() {
           } else advance = 0;
           tally += advance;
         }
-        if (tally > mx) break;
+        if (tally > mX) break;
         pos ++;
       }
       caret = pos;
@@ -260,7 +269,8 @@ void caretblinker() {
   int i = 0, j, k, x, y;
   unsigned h[lineH];
   x = caretx; y = carety; j = y * bufW + x;
-  rct = {x, y, x + 1, y + lineH};
+  { lock_guard<mutex> lock(mtx);
+          rct = {x, y, x + 1, y + lineH}; }
   for (k = 0; k < lineH; k++) { h[k] = p[j]; j += bufW; }
   while (blinkeractive) {
     if (i % 16 == 0 && redraw) {
@@ -270,8 +280,9 @@ void caretblinker() {
 	j += bufW;	  
       }
       blinker = !blinker;
-      commit = true;
-      InvalidateRect(hwnd, &rct, FALSE); 
+      commit = true; 
+      { lock_guard<mutex> lock(mtx);
+              InvalidateRect(hwnd, &rct, FALSE); } 
     }
     this_thread::sleep_for(chrono::milliseconds(23));
     i++;
@@ -279,6 +290,7 @@ void caretblinker() {
 }
 
 void receive_clpbrd() {
+  if (blinkeractive) resumeblinker = true;
   blinkeractive = false;
   this_thread::sleep_for(chrono::milliseconds(35));
   if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
@@ -286,6 +298,7 @@ void receive_clpbrd() {
   else if (IsClipboardFormatAvailable(CF_TEXT)) {
           printf("CF_TEXT available\n"); fflush(stdout); }
   else { printf("NO TEXT available\n"); fflush(stdout); return; }
+  redraw = false;
   int i, j;
   OpenClipboard(nullptr);
   HANDLE hData = GetClipboardData(CF_UNICODETEXT);
@@ -298,13 +311,14 @@ void receive_clpbrd() {
   caret += clp_size; doclength += clp_size;
   GlobalUnlock(hData);
   CloseClipboard();
+  if (resumeblinker) blinkeractive = true;
   castlines();
-  blinkeractive = true; resumeblinker = true;
 }
 
 void send_to_clpbrd() {
   blinkeractive = false;
   this_thread::sleep_for(chrono::milliseconds(35));
+  redraw = false;
   OpenClipboard(nullptr);
   if (!OpenClipboard(nullptr)) return;
   EmptyClipboard();
@@ -326,8 +340,9 @@ void send_to_clpbrd() {
   doclength -= k; caret -= k;
   doc.resize(doclength + 1);
   highlight = false;
+  if (doclength == 0) txtbxactive = false;
+  else { blinkeractive = true; resumeblinker = true; }
   castlines();
-  if (doclength != 0) { blinkeractive = true; resumeblinker = true; }
 }
 
 void resizeDraw() {
@@ -345,8 +360,9 @@ void resizeDraw() {
   SelectObject(mhdc, hBitmap);
               //Section: GDI drawing
   refresh = false; draw_textbox();
-  RECT frct = {txtX - 1, txtY - 1, txtX + txtW + 1, txtY + txtH + 1}; 
+  RECT frct = {tbX - 1, tbY - 1, tbX + tbW + 1, tbY + tbH + 1}; 
   FrameRect(mhdc, &frct, fg);
+  lock_guard<mutex> lock(mtx);
   rct = {0, 0, bufW, bufH};
   mini = false; commit = true;
   InvalidateRect(hwnd, &rct, FALSE); 
@@ -356,7 +372,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
         LPARAM lParam) {
   switch (uMsg) {
     case WM_GETMINMAXINFO: {
-      RECT rect = {0, 0, txthght * 29, txthght * 18}; //min client size
+      RECT rect = {0, 0, txtH * 29, txtH * 18}; //min client size
       AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
       MINMAXINFO* mmi = (MINMAXINFO*)lParam;
       mmi->ptMinTrackSize.x = rect.right - rect.left;
@@ -372,9 +388,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       if (wParam == 17) lftctl = false;
       else if (wParam == 27 || wParam == 81)
               PostMessage(hwnd, WM_CLOSE, 0, 0);
-      else if (lftctl && wParam == 86 && txtbxfocus
+      else if (redraw && lftctl && wParam == 86 && txtbxfocus
               && !highlight) receive_clpbrd();
-      else if (lftctl && wParam == 67 && highlight) send_to_clpbrd();
+      else if (redraw && lftctl && wParam == 67 && highlight)
+              send_to_clpbrd();
       return 0;
     case WM_LBUTTONDOWN:
       highlight = false;
@@ -396,23 +413,25 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
               thread t3(draw_textbox); t3.detach(); }
       return 0;
     case WM_LBUTTONUP: {
-      if (txtbxfocus && doclength != 0) {
+      if (txtbxactive) {
         mousedown = false;
+        if (caret > histcaret) highlight = true;
+        else highlight = false;
         blinkeractive = true;
         thread t1(caretblinker); t1.detach();
       }
       return 0; }
     case WM_MOUSEMOVE:
-      mx = (short)LOWORD(lParam); my = (short)HIWORD(lParam);
+      mX = (short)LOWORD(lParam); mY = (short)HIWORD(lParam);
                 //Section: mouse over textbox
-      if (mx >= txtX && mx < txtX + txtW && my >= txtY
-              && my < txtY + txtH && !txtbxfocus) {
+      if (mX >= tbX && mX < tbX + tbW && mY >= tbY
+              && mY < tbY + tbH && !txtbxfocus) {
         txtbxfocus = true;
         if (!txtbxactive && redraw) {
                 refresh = true; thread t3(draw_textbox); t3.detach(); }
       }
-      else if ((mx <= txtX || mx > txtX + txtW || my <= txtY
-              || my > txtY + txtH) && txtbxfocus) {
+      else if ((mX <= tbX || mX > tbX + tbW || mY <= tbY
+              || mY > tbY + tbH) && txtbxfocus) {
         txtbxfocus = false;
         if (!txtbxactive && redraw) {
                 refresh = true; thread t3(draw_textbox); t3.detach(); }
@@ -420,19 +439,19 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
                 //section:  mouse over text
       int endline;
       if (doclength != 0) {
-        if (my < txtY || my > enddoc || nlines == 0) endline = leftM;
-        else endline = leftM + ll[(my - txtY) / lineH];
-        if (my > txtY && my < enddoc && mx > leftM
-                && mx < endline && !cursorcaret) {
+        if (mY < tbY || mY > enddoc || nlines == 0) endline = leftM;
+        else endline = leftM + ll[(mY - tbY) / lineH];
+        if (mY > tbY && mY < enddoc && mX > leftM
+                && mX < endline && !cursorcaret) {
           cursorcaret = true;
         }
-        else if ((my < txtY || my > enddoc || mx < leftM
-                || mx > endline) && cursorcaret) {
+        else if ((mY < tbY || mY > enddoc || mX < leftM
+                || mX > endline) && cursorcaret) {
           cursorcaret = false;
         }
       }
                 //section: mouse drag to highlight text
-      if (mousedown && my > txtY && my < enddoc && redraw) {
+      if (mousedown && mY > tbY && mY < enddoc && redraw) {
         findcrsrpos();
         if (caret > histcaret) highlight = true;
         else highlight = false;	
@@ -445,7 +464,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       PAINTSTRUCT ps;
       if (!commit) break;
       commit = false;
-      hdc = BeginPaint(hwnd, &ps);
+      hdc = BeginPaint(hwnd, &ps );
+      lock_guard<mutex> lock(mtx);
       BitBlt(hdc, rct.left, rct.top,
               rct.right - rct.left, rct.bottom - rct.top,
               mhdc, rct.left, rct.top, SRCCOPY);
@@ -479,10 +499,10 @@ void init() {
   DEVMODE dm = { 0 };
   dm.dmSize = sizeof(dm);
   for (int i = 0; EnumDisplaySettings(NULL, i, &dm); ++i) {
-    if (dm.dmPelsWidth > Hw
-            || (dm.dmPelsWidth == Hw && dm.dmPelsHeight > Hh)) {
-      Hw = dm.dmPelsWidth;
-      Hh = dm.dmPelsHeight;
+    if (dm.dmPelsWidth > monW
+            || (dm.dmPelsWidth == monW && dm.dmPelsHeight > monH)) {
+      monW = dm.dmPelsWidth;
+      monH = dm.dmPelsHeight;
     }
   }
   Ibeam = LoadCursor(NULL, IDC_IBEAM);
@@ -492,8 +512,8 @@ void init() {
   fg = CreateSolidBrush(RGB(170, 170, 102));
   tb = CreateSolidBrush(RGB(9, 9, 42));
   hl = CreateSolidBrush(RGB(16, 16, 49));
-  txthght = 36; // <- this sets the overall scale of everything
-  hfont = CreateFont(txthght, 0, 0, 0, FW_DONTCARE, FALSE, FALSE,
+  txtH = 36; // <- this sets the overall scale of everything
+  hfont = CreateFont(txtH, 0, 0, 0, FW_DONTCARE, FALSE, FALSE,
           FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
           CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
           TEXT("Times New Roman"));
@@ -502,24 +522,24 @@ void init() {
   bmi.bmiHeader.biPlanes = 1;
   bmi.bmiHeader.biBitCount = 32;
   bmi.bmiHeader.biCompression = BI_RGB;
-  txtX = txthght * 2; txtY = txthght * 2; txtW = txthght * 25;
+  tbX = txtH * 2; tbY = txtH * 2; tbW = txtH * 25;
   ABC abc;
   GetCharABCWidths(mhdc, '0', '0', &abc);
   tabW = 8 * (abc.abcA + abc.abcB + abc.abcC);
-  lineH = 1.2 * txthght + 0.5; txtH = 12 * lineH;
-  leftM = txthght * 2.7 + 0.5; ln_o = 0.05 * txthght + 0.5;
+  lineH = 1.2 * txtH + 0.5; tbH = 12 * lineH;
+  leftM = txtH * 2.7 + 0.5; ln_o = 0.05 * txtH + 0.5;
                 //Section: Prep memory
   hMapFile = CreateFileMapping( INVALID_HANDLE_VALUE, NULL,
-          PAGE_READWRITE, 0, Hw * Hh * 4, L"leon01-shm");
+          PAGE_READWRITE, 0, monW * monH * 4, L"leon01-shm");
   p = (unsigned*)MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS,
-          0, 0, Hw * Hh * 4);
+          0, 0, monW * monH * 4);
 }
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
         int nShowCmd) {
   init();
-  if (waw / txthght < 34 || wah / txthght < 23 || txthght < 10) {
-          printf("txthght out of limit\n"); fflush(stdout); return 1; }
+  if (waw / txtH < 34 || wah / txtH < 23 || txtH < 10) {
+          printf("txtH out of limit\n"); fflush(stdout); return 1; }
   WNDCLASS wc = {};
   wc.lpfnWndProc = WindowProc;
   wc.hInstance = hInstance;
@@ -528,15 +548,18 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
   RegisterClass(&wc);
   hwnd = CreateWindowEx(0, wc.lpszClassName,
           L"Test GUI - Title Bar Text", WS_OVERLAPPEDWINDOW,
-          txthght * 3, txthght * 2, txthght * 30, txthght * 21,
+          txtH * 3, txtH * 2, txtH * 30, txtH * 21,
           NULL, NULL, hInstance, NULL);
-  if (hwnd == NULL) return 0;
+  if (hwnd == NULL) return 1;
   ShowWindow(hwnd, nShowCmd);
   MSG msg = {};
   while (GetMessage(&msg, NULL, 0, 0)) {
     TranslateMessage(&msg);
     DispatchMessage(&msg);
   }
+  DeleteDC(mhdc);
+  UnmapViewOfFile(hMapFile);
+  CloseHandle(hMapFile);
   return 0;
 } 
 
