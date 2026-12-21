@@ -1,7 +1,14 @@
 /*   leon710.cpp | Window shows. Redraws when resized.        [251221]
           Alt F4  or mouse click [X] to close
-          Allows for direct pixel drawing and using GDI
-     g++ leon710.cpp -o leon.exe -lgdi32 -mwindows -municode   */
+	  Allows for direct pixel drawing and using GDI
+     g++ leon710.cpp -o leon.exe -lgdi32 -mwindows -municode
+
+     - - - - - -   prefix with the following for debug   - - - - - -
+     g++ -fanalyzer -g -O1 . . .
+
+     - - - - or - in a CLANG64 environment - - - - -
+     clang++ -fsanitize=address -fno-omit-frame-pointer -g -O1 . . . 
+ */
 
 #include <windows.h>
 #include <stdio.h>
@@ -13,13 +20,14 @@ HWND hwnd;
 HDC mhdc;
 HANDLE hMapFile;
 BITMAPINFO bmi;
+HBRUSH hBrush;
 unsigned *p;         // pixel array for window
 bool commit, redraw = true;
-int Hw, Hh, waw, wah, Ww, Wh, bufW, bufH;
+int monW, monH, waW, waH, wW, wH, bufW, bufH;
 
 void resizeDraw() {
   redraw = false;
-  bufW = Ww; bufH = Wh;
+  bufW = wW; bufH = wH;
               //Section: Direct pixel drawing
   int i, j, m, n, o;
   unsigned c = 0xffaaaa66;
@@ -39,25 +47,16 @@ void resizeDraw() {
     p[k - j + n] = c; p[k - j - n] = c;
   }
               //Section: Selecting bitmap into memory DC
-  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bmi.bmiHeader.biWidth = bufW;
   bmi.bmiHeader.biHeight = -bufH;
-  bmi.bmiHeader.biPlanes = 1;
-  bmi.bmiHeader.biBitCount = 32;
-  bmi.bmiHeader.biCompression = BI_RGB;
   HBITMAP hBitmap = CreateDIBSection(
           mhdc, &bmi, DIB_RGB_COLORS, (void**)&p[0], hMapFile, 0x0);
   SelectObject(mhdc, hBitmap);
               //Section: GDI drawing
-  SetTextColor(mhdc, RGB(172, 172, 85));
-  SetBkColor(mhdc, RGB(0, 0, 34)); 
-  SetBkMode(mhdc, OPAQUE);
   TextOut(mhdc, bufW / 2.0 - 50, bufH / 2.0, L"Some Text", 9); 
   RECT rct = {bufW - 200 ,bufH - 200, bufW - 100, bufH - 100};
-  HBRUSH hBrush = CreateSolidBrush(RGB(150, 0, 0));
   FillRect(mhdc, &rct, hBrush);
-  DeleteObject(hBrush);
-  printf("Drawing finished\n"); fflush(stdout);
+  //printf("Drawing finished\n"); fflush(stdout);
   commit = true;
   InvalidateRect(hwnd, NULL, FALSE); 
 }
@@ -66,11 +65,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
         LPARAM lParam) {
   switch (uMsg) {
     case WM_CREATE:
-      printf("Setting up shared memory\n"); fflush(stdout);
+      //printf("Setting up shared memory\n"); fflush(stdout);
       hMapFile = CreateFileMapping( INVALID_HANDLE_VALUE, NULL,
-              PAGE_READWRITE, 0, Hw * Hh * 4, L"leon01-shm");
+              PAGE_READWRITE, 0, monW * monH * 4, L"leon01-shm");
       p = (unsigned*)MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS,
-              0, 0, Hw * Hh * 4);
+              0, 0, monW * monH * 4);
       return 0;
     case WM_GETMINMAXINFO: {
       RECT rect = {0, 0, 640, 360};  // define minimum client size here
@@ -78,8 +77,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       MINMAXINFO* mmi = (MINMAXINFO*)lParam;
       mmi->ptMinTrackSize.x = rect.right - rect.left;
       mmi->ptMinTrackSize.y = rect.bottom - rect.top;
-      mmi->ptMaxTrackSize.x = waw;
-      mmi->ptMaxTrackSize.y = wah;
+      mmi->ptMaxTrackSize.x = waW;
+      mmi->ptMaxTrackSize.y = waH;
       return 0; }
     case WM_PAINT: {
       HDC hdc;
@@ -88,14 +87,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       hdc = BeginPaint(hwnd, &ps);
       BitBlt(hdc, 0, 0, bufW, bufH, mhdc, 0, 0, SRCCOPY);
       EndPaint(hwnd, &ps);
-      printf("Paint finished\n"); fflush(stdout);
+      //printf("Paint finished\n"); fflush(stdout);
       commit = false; redraw = true;
       return 0; }
     case WM_SIZE: 
-      Ww = LOWORD(lParam); Wh = HIWORD(lParam);
-      printf("width %d    height %d\n", Ww, Wh); fflush(stdout);
-      if (Ww < 640 || Wh < 360)  break; //window minimized
-      if (redraw && (bufW != Ww || bufH != Wh)) { 
+      wW = LOWORD(lParam); wH = HIWORD(lParam);
+      //printf("width %d    height %d\n", wW, wH); fflush(stdout);
+      if (wW < 640 || wH < 360)  break; //window minimized
+      if (redraw && (bufW != wW || bufH != wH)) { 
               thread t1(resizeDraw); t1.detach(); }
       return 0; 
     case WM_DESTROY:
@@ -107,23 +106,35 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
         int nShowCmd) {
+  //MessageBox(NULL, L"Hello from MinGW!", L"Windows API", MB_OK);
+              //Section: Getting output spaces
   mhdc = CreateCompatibleDC(NULL);
   RECT workArea;
   SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0);
-  waw = workArea.right - workArea.left;
-  wah = workArea.bottom - workArea.top;
-  printf("Working area (virtual)  width %d   height %d\n", waw, wah);
+  waW = workArea.right - workArea.left;
+  waH = workArea.bottom - workArea.top;
+  printf("Working area (virtual)  width %d   height %d\n", waW, waH);
   fflush(stdout);
   DEVMODE dm = { 0 };
   dm.dmSize = sizeof(dm);
   for (int i = 0; EnumDisplaySettings(NULL, i, &dm); ++i) {
-    if (dm.dmPelsWidth > Hw ||
-            (dm.dmPelsWidth == Hw && dm.dmPelsHeight > Hh)) {
-      Hw = dm.dmPelsWidth;
-      Hh = dm.dmPelsHeight;
+    if (dm.dmPelsWidth > monW ||
+            (dm.dmPelsWidth == monW && dm.dmPelsHeight > monH)) {
+      monW = dm.dmPelsWidth;
+      monH = dm.dmPelsHeight;
     }
   }
-  printf("hardware width %d   height %d\n", Hw, Hh); fflush(stdout);
+  printf("hardware width %d   height %d\n", monW, monH); fflush(stdout);
+              //Section: Prep DC and GDI objects
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+  hBrush = CreateSolidBrush(RGB(150, 0, 0));
+  SetTextColor(mhdc, RGB(172, 172, 85));
+  SetBkColor(mhdc, RGB(0, 0, 34)); 
+  SetBkMode(mhdc, OPAQUE);
+              //Section: Launch window
   WNDCLASS wc = {};
   wc.lpfnWndProc = WindowProc;
   wc.hInstance = hInstance;
@@ -133,13 +144,16 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
   hwnd = CreateWindowEx(0, wc.lpszClassName,
           L"Test GUI - Title Bar Text", WS_OVERLAPPEDWINDOW,
           480, 270, 960, 540, NULL, NULL, hInstance, NULL);
-  if (hwnd == NULL) return 0;
+  if (hwnd == NULL) return 1;
   ShowWindow(hwnd, nShowCmd);
   MSG msg = {};
   while (GetMessage(&msg, NULL, 0, 0)) {
     TranslateMessage(&msg);
     DispatchMessage(&msg);
   }
+  DeleteDC(mhdc);
+  UnmapViewOfFile(hMapFile);
+  CloseHandle(hMapFile);
   return 0;
 } 
 
