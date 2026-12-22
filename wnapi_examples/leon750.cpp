@@ -28,6 +28,7 @@ using namespace std;
 HWND hwnd;
 HDC mhdc;
 HANDLE hMapFile;
+HBITMAP hBitmap; 
 BITMAPINFO bmi;
 HCURSOR Ibeam;
 HFONT hfont;
@@ -38,7 +39,7 @@ unsigned *p; // pixel array for window
 vector<wchar_t> doc = {0};
 vector<unsigned> ls = {0}; // ls[]  each lines start pos within doc[]
 vector<unsigned short> ll = {0}; //  ll[]   pixel length of each line
-int monW, monH, waw, wah, Ww, Wh, bufW, bufH;
+int monW, monH, waW, waH, wW, wH, bufW, bufH;
 int txtH;
 short mX, mY;
 int doclength, caret, clp_size, nlines, enddoc;
@@ -347,7 +348,7 @@ void send_to_clpbrd() {
 
 void resizeDraw() {
   redraw = false; 
-  bufW = Ww; bufH = Wh;
+  bufW = wW; bufH = wH;
               //Section: Direct pixel drawing
   int i, j;
   j = bufW * bufH;
@@ -355,9 +356,16 @@ void resizeDraw() {
               //Section: Selecting bitmap into memory DC
   bmi.bmiHeader.biWidth = bufW;
   bmi.bmiHeader.biHeight = -bufH;
-  HBITMAP hBitmap = CreateDIBSection(
-          mhdc, &bmi, DIB_RGB_COLORS, (void**)&p[0], hMapFile, 0x0);
-  SelectObject(mhdc, hBitmap);
+  if (hBitmap) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(hBitmap);
+    hBitmap = NULL;
+  }
+  void* bits;
+  HBITMAP hNew = CreateDIBSection(mhdc, &bmi, DIB_RGB_COLORS,
+          &bits, hMapFile, 0x0);
+  SelectObject(mhdc, hNew);
+  hBitmap = hNew; 
               //Section: GDI drawing
   refresh = false; draw_textbox();
   RECT frct = {tbX - 1, tbY - 1, tbX + tbW + 1, tbY + tbH + 1}; 
@@ -377,8 +385,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       MINMAXINFO* mmi = (MINMAXINFO*)lParam;
       mmi->ptMinTrackSize.x = rect.right - rect.left;
       mmi->ptMinTrackSize.y = rect.bottom - rect.top;
-      mmi->ptMaxTrackSize.x = waw;
-      mmi->ptMaxTrackSize.y = wah;
+      mmi->ptMaxTrackSize.x = waW;
+      mmi->ptMaxTrackSize.y = waH;
       return 0; }
     case WM_KEYDOWN:  //_ESC 27,  _Q 81,  _C 67,  _V 86,  _LEFTCTRL 17
         //printf("KEYDOWN: %d\n", wParam); fflush(stdout);
@@ -478,9 +486,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       if (!cursorcaret) break;
       SetCursor(Ibeam); return 0;
     case WM_SIZE: 
-      Ww = LOWORD(lParam); Wh = HIWORD(lParam);
-      if (Ww < 290 || Wh < 180) { mini = true; return 0; } //minimized
-      if (redraw && (bufW != Ww || bufH != Wh || mini)) { 
+      wW = LOWORD(lParam); wH = HIWORD(lParam);
+      if (wW < 290 || wH < 180) { mini = true; return 0; } //minimized
+      if (redraw && (bufW != wW || bufH != wH || mini)) { 
               thread t2(resizeDraw); t2.detach(); }
       return 0; 
     case WM_DESTROY:
@@ -494,8 +502,8 @@ void init() {
               //Section: Getting output spaces
   RECT workArea;
   SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0);
-  waw = workArea.right - workArea.left;
-  wah = workArea.bottom - workArea.top;
+  waW = workArea.right - workArea.left;
+  waH = workArea.bottom - workArea.top;
   DEVMODE dm = { 0 };
   dm.dmSize = sizeof(dm);
   for (int i = 0; EnumDisplaySettings(NULL, i, &dm); ++i) {
@@ -538,7 +546,7 @@ void init() {
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
         int nShowCmd) {
   init();
-  if (waw / txtH < 34 || wah / txtH < 23 || txtH < 10) {
+  if (waW / txtH < 34 || waH / txtH < 23 || txtH < 10) {
           printf("txtH out of limit\n"); fflush(stdout); return 1; }
   WNDCLASS wc = {};
   wc.lpfnWndProc = WindowProc;
@@ -557,6 +565,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
     TranslateMessage(&msg);
     DispatchMessage(&msg);
   }
+  SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+  DeleteObject(hBitmap);
+  SelectObject(mhdc, GetStockObject(DEFAULT_GUI_FONT));
+  DeleteObject(hfont);
+  DeleteObject(tb);
+  DeleteObject(fg);
+  DeleteObject(hl);
   DeleteDC(mhdc);
   UnmapViewOfFile(hMapFile);
   CloseHandle(hMapFile);
