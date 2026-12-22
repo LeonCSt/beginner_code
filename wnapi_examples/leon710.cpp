@@ -19,6 +19,7 @@ using namespace std;
 HWND hwnd;
 HDC mhdc;
 HANDLE hMapFile;
+HBITMAP hBitmap; 
 BITMAPINFO bmi;
 HBRUSH hBrush;
 unsigned *p;         // pixel array for window
@@ -49,9 +50,16 @@ void resizeDraw() {
               //Section: Selecting bitmap into memory DC
   bmi.bmiHeader.biWidth = bufW;
   bmi.bmiHeader.biHeight = -bufH;
-  HBITMAP hBitmap = CreateDIBSection(
-          mhdc, &bmi, DIB_RGB_COLORS, (void**)&p[0], hMapFile, 0x0);
-  SelectObject(mhdc, hBitmap);
+  if (hBitmap) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(hBitmap);
+    hBitmap = NULL;
+  }
+  void* bits;
+  HBITMAP hNew = CreateDIBSection(mhdc, &bmi, DIB_RGB_COLORS,
+          &bits, hMapFile, 0x0);
+  SelectObject(mhdc, hNew);
+  hBitmap = hNew;   
               //Section: GDI drawing
   TextOut(mhdc, bufW / 2.0 - 50, bufH / 2.0, L"Some Text", 9); 
   RECT rct = {bufW - 200 ,bufH - 200, bufW - 100, bufH - 100};
@@ -108,7 +116,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
         int nShowCmd) {
   //MessageBox(NULL, L"Hello from MinGW!", L"Windows API", MB_OK);
               //Section: Getting output spaces
-  mhdc = CreateCompatibleDC(NULL);
   RECT workArea;
   SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0);
   waW = workArea.right - workArea.left;
@@ -126,6 +133,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
   }
   printf("hardware width %d   height %d\n", monW, monH); fflush(stdout);
               //Section: Prep DC and GDI objects
+  mhdc = CreateCompatibleDC(NULL);
   bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bmi.bmiHeader.biPlanes = 1;
   bmi.bmiHeader.biBitCount = 32;
@@ -151,6 +159,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
     TranslateMessage(&msg);
     DispatchMessage(&msg);
   }
+  SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+  DeleteObject(hBitmap);
+  DeleteObject(hBrush);
   DeleteDC(mhdc);
   UnmapViewOfFile(hMapFile);
   CloseHandle(hMapFile);
