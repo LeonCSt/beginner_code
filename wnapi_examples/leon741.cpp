@@ -34,6 +34,7 @@ int pX, pY;
 
 HDC mhdc;
 HANDLE hMapFile;
+HBITMAP hBitmap;
 BITMAPINFO bmi;
 HBRUSH bg, hl, fg;
 RECT brc, rct;
@@ -41,7 +42,7 @@ unsigned *p;         // pixel array for window
 atomic <bool> commit, redraw = true, btnfocus;
 atomic <bool> mini, popup;
 mutex mtx;
-int Hw, Hh, waw, wah, Ww, Wh;
+int monW, monH, waW, waH, wW, wH;
 int tp;
 short mx, my;
 wchar_t prompt[] = L"Click to open pop-up dialog";
@@ -69,7 +70,7 @@ void dialogReturn() {
 
 void resizeDraw() {
   redraw = false; 
-  bufW = Ww; bufH = Wh;
+  bufW = wW; bufH = wH;
               //Section: Direct pixel drawing
   int i, j;
   j = bufW * bufH;
@@ -77,9 +78,16 @@ void resizeDraw() {
               //Section: Selecting bitmap into memory DC
   bmi.bmiHeader.biWidth = bufW;
   bmi.bmiHeader.biHeight = -bufH;
-  HBITMAP hBitmap = CreateDIBSection(
-          mhdc, &bmi, DIB_RGB_COLORS, (void**)&p[0], hMapFile, 0x0);
-  SelectObject(mhdc, hBitmap);
+  if (hBitmap) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(hBitmap);
+    hBitmap = NULL;
+  }
+  void* bits;
+  HBITMAP hNew = CreateDIBSection(mhdc, &bmi, DIB_RGB_COLORS,
+          &bits, hMapFile, 0x0);
+  SelectObject(mhdc, hNew);
+  hBitmap = hNew; 
               //Section: GDI drawing
   TextOut(mhdc, tp, tp, prompt, wcslen(prompt)); 
   lock_guard<mutex> lock(mtx);
@@ -107,8 +115,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
         AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
         mmi->ptMinTrackSize.x = rect.right - rect.left;
         mmi->ptMinTrackSize.y = rect.bottom - rect.top;
-        mmi->ptMaxTrackSize.x = waw;
-        mmi->ptMaxTrackSize.y = wah;
+        mmi->ptMaxTrackSize.x = waW;
+        mmi->ptMaxTrackSize.y = waH;
       }
       return 0; }
     case WM_KEYDOWN:
@@ -143,6 +151,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       if (popup) break;
       mx = (short)LOWORD(lParam); my = (short)HIWORD(lParam);
       bool pflag = false;
+      if (!redraw) break;
       lock_guard<mutex> lock(mtx);
       if (btnfocus) {
         if (mx < brc.left || mx >= brc.right ||
@@ -181,9 +190,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       if (!btnfocus) break;
       SetCursor(hand); return 0;
     case WM_SIZE: 
-      Ww = LOWORD(lParam); Wh = HIWORD(lParam);
-      if (Ww < 160 || Wh < 90) { mini = true; return 0; } // minimized
-      if (redraw && (bufW != Ww || bufH != Wh || mini)) { 
+      wW = LOWORD(lParam); wH = HIWORD(lParam);
+      if (wW < 160 || wH < 90) { mini = true; return 0; } // minimized
+      if (redraw && (bufW != wW || bufH != wH || mini)) { 
               thread t1(resizeDraw); t1.detach(); }
       return 0; 
     case WM_DESTROY:
@@ -198,15 +207,15 @@ int init() {
                 //Section: Getting output spaces
   RECT workArea;
   SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0);
-  waw = workArea.right - workArea.left;
-  wah = workArea.bottom - workArea.top;
+  waW = workArea.right - workArea.left;
+  waH = workArea.bottom - workArea.top;
   DEVMODE dm = { 0 };
   dm.dmSize = sizeof(dm);
   for (int i = 0; EnumDisplaySettings(NULL, i, &dm); ++i) {
-    if (dm.dmPelsWidth > Hw
-            || (dm.dmPelsWidth == Hw && dm.dmPelsHeight > Hh)) {
-      Hw = dm.dmPelsWidth;
-      Hh = dm.dmPelsHeight;
+    if (dm.dmPelsWidth > monW
+            || (dm.dmPelsWidth == monW && dm.dmPelsHeight > monH)) {
+      monW = dm.dmPelsWidth;
+      monH = dm.dmPelsHeight;
     }
   }
                 //Section: Prep DC and GDI objects
@@ -234,16 +243,30 @@ int init() {
   bmi.bmiHeader.biCompression = BI_RGB;
                 //Section: Prep memory
   hMapFile = CreateFileMapping( INVALID_HANDLE_VALUE, NULL,
-          PAGE_READWRITE, 0, Hw * Hh * 4, L"leon01-shm");
+          PAGE_READWRITE, 0, monW * monH * 4, L"leon01-shm");
   if (!hMapFile) {
     printf("Shared memory mapping failed\n"); fflush(stdout); return 1;
   }
   p = (unsigned*)MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS,
-          0, 0, Hw * Hh * 4);
+          0, 0, monW * monH * 4);
   return 0;
 }
 
 void clean_up() {
+  if (hBitmap) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(hBitmap);
+  }
+  if (hfont) {
+    SelectObject(mhdc, GetStockObject(DEFAULT_GUI_FONT));
+    DeleteObject(hfont);
+  }
+  if (bg) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(bg);
+    DeleteObject(fg);
+    DeleteObject(hl);
+  }
   if (mhdc) DeleteDC(mhdc);
   if (hMapFile) {
     UnmapViewOfFile(hMapFile);
@@ -255,7 +278,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR,
         int nShowCmd) {
   sharedInstance = hInstance;
   if (init()) { clean_up(); return 1; }
-  if (waw / txthght < 36 || txthght < 10) {
+  if (waW / txthght < 36 || txthght < 10) {
     printf("txthght out of limit\n"); fflush(stdout);
     clean_up(); return 1;
   }
