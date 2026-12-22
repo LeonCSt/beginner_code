@@ -3,6 +3,7 @@
           Alt F4  or mouse click [X] to close
      g++ leon730.cpp -o leon.exe -lgdi32 -mwindows -municode
 
+     
      - - - - - -   prefix with the following for debug   - - - - - -
      g++ -fanalyzer -g -O1 . . .
 
@@ -21,6 +22,7 @@ using namespace std;
 HWND hwnd;
 HDC mhdc;
 HANDLE hMapFile;
+HBITMAP hBitmap;
 BITMAPINFO bmi;
 HFONT hfont;
 HBRUSH bg, fg;
@@ -32,7 +34,7 @@ unsigned *p;         // pixel array for window
 bool xit, keydwn, msdwn, tdrw, rdrw;
 atomic <bool> commit, redraw = true;
 bool ky[4]; // AWSD key flags
-int Hw, Hh, waw, wah, Ww, Wh, bufW, bufH;
+int monW, monH, waW, waH, wW, wH, bufW, bufH;
 int tX = 50, tY = 50, rX = 200, rY = 200;
 short mx, my;
 
@@ -63,7 +65,7 @@ void draw_animat() {
 
 void resizeDraw() {
   redraw = false; 
-  bufW = Ww; bufH = Wh;
+  bufW = wW; bufH = wH;
               //Section: Direct pixel drawing
   int i, j;
   j = bufW * bufH;
@@ -71,9 +73,16 @@ void resizeDraw() {
               //Section: Selecting bitmap into memory DC
   bmi.bmiHeader.biWidth = bufW;
   bmi.bmiHeader.biHeight = -bufH;
-  HBITMAP hBitmap = CreateDIBSection(
-          mhdc, &bmi, DIB_RGB_COLORS, (void**)&p[0], hMapFile, 0x0);
-  SelectObject(mhdc, hBitmap);
+  if (hBitmap) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(hBitmap);
+    hBitmap = NULL;
+  }
+  void* bits;
+  HBITMAP hNew = CreateDIBSection(mhdc, &bmi, DIB_RGB_COLORS,
+          &bits, hMapFile, 0x0);
+  SelectObject(mhdc, hNew);
+  hBitmap = hNew; 
               //Section: GDI drawing
   if (rX > bufW - rsz.cx) rX = bufW - rsz.cx;//elements maybe offscreen
   if (rY > bufH - rsz.cy) rY = bufH - rsz.cy;
@@ -156,8 +165,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       MINMAXINFO* mmi = (MINMAXINFO*)lParam;
       mmi->ptMinTrackSize.x = rect.right - rect.left;
       mmi->ptMinTrackSize.y = rect.bottom - rect.top;
-      mmi->ptMaxTrackSize.x = waw;
-      mmi->ptMaxTrackSize.y = wah;
+      mmi->ptMaxTrackSize.x = waW;
+      mmi->ptMaxTrackSize.y = waH;
       return 0; }
     case WM_KEYDOWN:       // _A 65, _W 87, _S 83, _D 68
         //printf("KEYDOWN: %d\n", wParam); fflush(stdout);
@@ -206,9 +215,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       commit = false; redraw = true;
       return 0; }
     case WM_SIZE: 
-      Ww = LOWORD(lParam); Wh = HIWORD(lParam);
-      if (Ww < 640 || Wh < 360)  break; //window minimized
-      if (redraw && (bufW != Ww || bufH != Wh)) { 
+      wW = LOWORD(lParam); wH = HIWORD(lParam);
+      if (wW < 640 || wH < 360)  break; //window minimized
+      if (redraw && (bufW != wW || bufH != wH)) { 
               thread t2(resizeDraw); t2.detach(); }
       return 0; 
     case WM_DESTROY:
@@ -224,15 +233,15 @@ int init() {
               //Section: Getting output spaces
   RECT workArea;
   SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0);
-  waw = workArea.right - workArea.left;
-  wah = workArea.bottom - workArea.top;
+  waW = workArea.right - workArea.left;
+  waH = workArea.bottom - workArea.top;
   DEVMODE dm = { 0 };
   dm.dmSize = sizeof(dm);
   for (int i = 0; EnumDisplaySettings(NULL, i, &dm); ++i) {
-    if (dm.dmPelsWidth > Hw
-            || (dm.dmPelsWidth == Hw && dm.dmPelsHeight > Hh)) {
-      Hw = dm.dmPelsWidth;
-      Hh = dm.dmPelsHeight;
+    if (dm.dmPelsWidth > monW
+            || (dm.dmPelsWidth == monW && dm.dmPelsHeight > monH)) {
+      monW = dm.dmPelsWidth;
+      monH = dm.dmPelsHeight;
     }
   }
                 //Section: Prep DC and GDI objects
@@ -255,16 +264,29 @@ int init() {
                 //Section: Prep memory
   //printf("Setting up shared memory\n"); fflush(stdout);
   hMapFile = CreateFileMapping( INVALID_HANDLE_VALUE, NULL,
-          PAGE_READWRITE, 0, Hw * Hh * 4, L"leon01-shm");
+          PAGE_READWRITE, 0, monW * monH * 4, L"leon01-shm");
   if (!hMapFile) {
     printf("Shared memory mapping failed\n"); fflush(stdout); return 1;
   }
   p = (unsigned*)MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS,
-          0, 0, Hw * Hh * 4);
+          0, 0, monW * monH * 4);
   return 0;
 }
 
 void clean_up() {
+  if (hBitmap) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(hBitmap);
+  }
+  if (hfont) {
+    SelectObject(mhdc, GetStockObject(DEFAULT_GUI_FONT));
+    DeleteObject(hfont);
+  }
+  if (bg) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(bg);
+    DeleteObject(fg);
+  }
   if (mhdc) DeleteDC(mhdc);
   if (hMapFile) {
     UnmapViewOfFile(hMapFile);
