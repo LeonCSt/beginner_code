@@ -4,6 +4,10 @@
     - - - - in a UCRT64 terminal - - - - 
     g++ -I/ucrt64/include/freetype2 leon725.cpp -o leon.exe -lgdi32 -mwindows -municode -lfreetype
 
+        * or *
+g++ -static -g -O1 leon725.cpp -o leon.exe -lgdi32 -mwindows -municode \
+    -I/ucrt64/include/freetype2 -lfreetype
+
      - - - - - -   prefix with the following for debug   - - - - - -
      g++ -fanalyzer -g -O1 . . .
 
@@ -13,6 +17,7 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include <math.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <thread>
@@ -21,13 +26,14 @@ using namespace std;
 HWND hwnd;
 HDC mhdc;
 HANDLE hMapFile;
+HBITMAP hBitmap;
 BITMAPINFO bmi;
 FT_Library lbrry;
 FT_Face face;
 RECT rct;
 unsigned *p;         // pixel array for window
 bool commit, redraw = true;
-int Hw, Hh, waw, wah, Ww, Wh, bufW, bufH;
+int monW, monH, waW, waH, wW, wH, bufW, bufH;
 int txtH, mX, mY;
 unsigned char gct[256];  // gamma correction table
 
@@ -202,7 +208,7 @@ int text_width(unsigned char* str, int length) {
 void resizeDraw() {
   redraw = false;
   //RECT rct, txtRct; 
-  bufW = Ww; bufH = Wh;
+  bufW = wW; bufH = wH;
               //Section: Direct pixel drawing
   int i, j, m, n;
   j = bufW * bufH;
@@ -228,9 +234,16 @@ void resizeDraw() {
               //Section: Selecting bitmap into memory DC
   bmi.bmiHeader.biWidth = bufW;
   bmi.bmiHeader.biHeight = -bufH;
-  HBITMAP hBitmap = CreateDIBSection(
-          mhdc, &bmi, DIB_RGB_COLORS, (void**)&p[0], hMapFile, 0x0);
-  SelectObject(mhdc, hBitmap);
+  if (hBitmap) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(hBitmap);
+    hBitmap = NULL;
+  }
+  void* bits;
+  HBITMAP hNew = CreateDIBSection(mhdc, &bmi, DIB_RGB_COLORS,
+          &bits, hMapFile, 0x0);
+  SelectObject(mhdc, hNew);
+  hBitmap = hNew;   
   commit = true;
   rct.left = 0; rct.top = 0;
   rct.right = bufW; rct.bottom = bufH;
@@ -246,8 +259,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       MINMAXINFO* mmi = (MINMAXINFO*)lParam;
       mmi->ptMinTrackSize.x = rect.right - rect.left;
       mmi->ptMinTrackSize.y = rect.bottom - rect.top;
-      mmi->ptMaxTrackSize.x = waw;
-      mmi->ptMaxTrackSize.y = wah;
+      mmi->ptMaxTrackSize.x = waW;
+      mmi->ptMaxTrackSize.y = waH;
       return 0; }
     case WM_KEYDOWN:
       //printf("KEYDOWN: %d\n", wParam); fflush(stdout);
@@ -270,9 +283,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam,
       commit = false; redraw = true;
       return 0; }
     case WM_SIZE: 
-      Ww = LOWORD(lParam); Wh = HIWORD(lParam);
-      if (Ww < 640 || Wh < 360)  break; //window minimized
-      if (redraw && (bufW != Ww || bufH != Wh)) { 
+      wW = LOWORD(lParam); wH = HIWORD(lParam);
+      if (wW < 640 || wH < 360)  break; //window minimized
+      if (redraw && (bufW != wW || bufH != wH)) { 
               thread t1(resizeDraw); t1.detach(); }
       return 0; 
     case WM_DESTROY:
@@ -287,20 +300,17 @@ int init() {
               //Section: Getting output spaces
   RECT workArea;
   SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0);
-  waw = workArea.right - workArea.left;
-  wah = workArea.bottom - workArea.top;
-  //printf("Working area (virtual)  width %d   height %d\n", waw, wah);
-  //fflush(stdout);
+  waW = workArea.right - workArea.left;
+  waH = workArea.bottom - workArea.top;
   DEVMODE dm = { 0 };
   dm.dmSize = sizeof(dm);
   for (int i = 0; EnumDisplaySettings(NULL, i, &dm); ++i) {
-    if (dm.dmPelsWidth > Hw ||
-        (dm.dmPelsWidth == Hw && dm.dmPelsHeight > Hh)) {
-      Hw = dm.dmPelsWidth;
-      Hh = dm.dmPelsHeight;
+    if (dm.dmPelsWidth > monW ||
+        (dm.dmPelsWidth == monW && dm.dmPelsHeight > monH)) {
+      monW = dm.dmPelsWidth;
+      monH = dm.dmPelsHeight;
     }
   }
-  //printf("hardware width %d   height %d\n", Hw, Hh); fflush(stdout);
   bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
   bmi.bmiHeader.biPlanes = 1;
   bmi.bmiHeader.biBitCount = 32;
@@ -308,12 +318,12 @@ int init() {
                 //Section: Prep memory
   //printf("Setting up shared memory\n"); fflush(stdout);
   hMapFile = CreateFileMapping( INVALID_HANDLE_VALUE, NULL,
-          PAGE_READWRITE, 0, Hw * Hh * 4, L"leon01-shm");
+          PAGE_READWRITE, 0, monW * monH * 4, L"leon01-shm");
   if (!hMapFile) {
     printf("Shared memory mapping failed\n"); fflush(stdout); return 1;
   }
   p = (unsigned*)MapViewOfFile( hMapFile, FILE_MAP_ALL_ACCESS,
-          0, 0, Hw * Hh * 4);
+          0, 0, monW * monH * 4);
                 //Section: Prep font
   if (FT_Init_FreeType(&lbrry)) {
     printf("font library not loaded\n"); fflush(stdout); return 1;
@@ -345,6 +355,10 @@ int init() {
 }
 
 void clean_up() {
+  if (hBitmap) {
+    SelectObject(mhdc, GetStockObject(NULL_BRUSH));
+    DeleteObject(hBitmap);
+  }
   if (mhdc) DeleteDC(mhdc);
   if (face) FT_Done_Face(face);
   if (lbrry) FT_Done_FreeType(lbrry);
